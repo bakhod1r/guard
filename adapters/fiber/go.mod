@@ -4,13 +4,19 @@ go 1.26.2
 
 require (
 	github.com/alicebob/miniredis/v2 v2.39.0
-	github.com/bakhod1r/guard v0.2.0
+	github.com/bakhod1r/guard v0.6.2
 	github.com/gofiber/fiber/v2 v2.52.14
 	github.com/redis/go-redis/v9 v9.22.0
 )
 
 require (
 	github.com/andybalholm/brotli v1.2.7 // indirect
+	github.com/bakhod1r/alx v0.1.0 // indirect
+	github.com/bakhod1r/devicex v0.3.0 // indirect
+	github.com/bakhod1r/enumx v1.2.1 // indirect
+	github.com/bakhod1r/sessionx v0.1.0 // indirect
+	github.com/bakhod1r/sessionx/sqlstore v0.1.0 // indirect
+	github.com/bakhod1r/uax v0.1.0 // indirect
 	github.com/bytedance/gopkg v0.1.3 // indirect
 	github.com/bytedance/sonic v1.15.0 // indirect
 	github.com/bytedance/sonic/loader v0.5.0 // indirect
@@ -61,5 +67,4 @@ require (
 	golang.org/x/sys v0.48.0 // indirect
 	golang.org/x/text v0.42.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
-	modernc.org/sqlite v1.59.0 // indirect
 )

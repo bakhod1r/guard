@@ -4,6 +4,14 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [adapters v0.2.2, echo v0.3.0] - 2026-12-06
+
+`adapters/beego`, `fiber`, `hertz`, `iris`, `nethttp` at v0.2.2; `adapters/echo` at v0.3.0 because of the Echo v5 move listed under v0.6.1. All require guard v0.6.2.
+
+### Security
+- `adapters/echo`, `beego`, `hertz`, `fiber`, `iris` resolve the client address through `httpguard.ResolveClientIP` from the framework's peer address, so `Options.TrustedProxies` / `TrustForwardedFor` apply and a forged `X-Forwarded-For` no longer picks the rate-limit bucket or the ABAC `ip` attribute (Echo's `RealIP`, Hertz's `ClientIP` and Beego's `Input.IP` accepted it from any caller). Behind a proxy, set `TrustedProxies`.
+- `golang.org/x/net` v0.60.0.
+
 ## [v0.6.2] - 2026-12-06
 
 ### Security
