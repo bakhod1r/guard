@@ -99,7 +99,7 @@ func (c Condition) holds(r Request) bool {
 		found := false
 		for _, v := range c.Value {
 			right, ok := r.operand(v)
-			if ok && (equal(left, right) || contains(right, left)) {
+			if ok && (equal(left, right) || member(right, left)) {
 				found = true
 				break
 			}
@@ -147,12 +147,29 @@ func toFloat(v any) (float64, bool) {
 }
 
 func equal(a, b any) bool {
+	// Two strings are identifiers or labels, never numbers: "01" and "1.0"
+	// must not equal "1", or a user could pick an id that matches another's.
+	if sa, ok := a.(string); ok {
+		if sb, ok := b.(string); ok {
+			return sa == sb
+		}
+	}
 	fa, okA := toFloat(a)
 	fb, okB := toFloat(b)
 	if okA && okB {
 		return fa == fb
 	}
 	return fmt.Sprint(a) == fmt.Sprint(b)
+}
+
+// member reports whether v is an element of list. Unlike contains it never
+// searches inside a string, so `in` stays exact membership.
+func member(list, v any) bool {
+	switch list.(type) {
+	case []any, []string:
+		return contains(list, v)
+	}
+	return false
 }
 
 func contains(list, v any) bool {

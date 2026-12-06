@@ -4,6 +4,15 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [v0.3.1] - 2026-12-06
+
+### Security
+- **ABAC `in` / `not_in` matched substrings.** A string value on the right-hand side was searched with `strings.Contains`, so `user.id in ["$resource.owner_id"]` passed for user `1` on a resource owned by `1234`, `user.email in ["admin@corp.com"]` passed for `n@corp.com`, an empty attribute matched every literal, and `deny when country not_in ["US"]` never fired for `""` or `"U"`. `in` / `not_in` are now exact list membership; use `contains` for substring search. Policies that relied on the substring behaviour must be rewritten.
+- `equal` compared two strings numerically, so `"01"`, `"1.0"` and `"1e0"` equalled `"1"`. Two strings now compare as strings; a string against a number still compares numerically.
+- **Client IP could be forged.** `adminui` and `ginguard` took the address from Gin's `ClientIP`, which trusts every proxy on an engine left at its defaults, and the Echo, Hertz and Beego adapters from `RealIP` / `ClientIP` / `Input.IP`, which read `X-Forwarded-For` from any caller. A caller could rotate the header to escape the login rate limit (admin password spraying), forge the ABAC `ip` attribute and write a false address to the audit log. The address is now the TCP peer unless `TrustedProxies` (new on `adminui.Options` and `ginguard.Options`, already on `httpguard.Options`) vouches for a forwarded hop. New `httpguard.ResolveClientIP`, `ginguard.ClientIP` and `ginguard.ResolveClientIP`. **Behaviour change:** behind a proxy, set `TrustedProxies`, otherwise every client shares the proxy's address.
+- `PUT /auth/password` returned success when signing out another session failed; it now fails with `internal`.
+- `golang.org/x/net` raised to v0.60.0 (GO-2026-6603, -6611, -6612, -6617) in the root module and every adapter.
+
 ## [adapters v0.2.1] - 2026-09-17
 
 Adapter modules only; the root module stays at v0.2.0, which these still require.

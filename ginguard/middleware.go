@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/bakhod1r/guard"
 	accessdomain "github.com/bakhod1r/guard/access/domain"
 	apikeydomain "github.com/bakhod1r/guard/apikey/domain"
+	"github.com/bakhod1r/guard/httpguard"
 	identitydomain "github.com/bakhod1r/guard/identity/domain"
 	"github.com/bakhod1r/guard/ratelimit"
 	sessiondomain "github.com/bakhod1r/guard/session/domain"
@@ -54,6 +56,40 @@ type Options struct {
 	// ErrorLogger receives internal errors and rate-limiter failures; response
 	// bodies only ever say "internal error". Default: DefaultErrorLogger (slog).
 	ErrorLogger func(c *gin.Context, err error)
+	// TrustedProxies lists the proxies allowed to set X-Forwarded-For; the
+	// client is the last hop that is not one of them. Empty: the TCP peer is
+	// the client and X-Forwarded-For is ignored. gin's own ClientIP is not
+	// used, because an engine left at its defaults trusts every proxy and lets
+	// a caller pick the address that keys rate limits and ABAC "ip" rules.
+	TrustedProxies []netip.Prefix
+	// TrustForwardedFor makes the left-most X-Forwarded-For entry the client
+	// when TrustedProxies is empty. Only behind a proxy that overwrites it.
+	TrustForwardedFor bool
+}
+
+const clientIPKey = "guard.client_ip"
+
+// ResolveClientIP is a middleware that fixes the client address for the rest
+// of the chain from o.TrustedProxies / o.TrustForwardedFor. Mount installs it
+// on every route group; add it first when composing middleware by hand,
+// otherwise ClientIP, ByIP and Environment fall back to the TCP peer.
+func ResolveClientIP(o Options) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Set(clientIPKey, httpguard.ResolveClientIP(c.Request, o.TrustedProxies, o.TrustForwardedFor))
+		c.Next()
+	}
+}
+
+// ClientIP is the caller's address as resolved by ResolveClientIP, or the TCP
+// peer when that middleware did not run. It never reads forwarded headers on
+// its own.
+func ClientIP(c *gin.Context) string {
+	if v, ok := c.Get(clientIPKey); ok {
+		if ip, ok := v.(string); ok {
+			return ip
+		}
+	}
+	return httpguard.ResolveClientIP(c.Request, nil, false)
 }
 
 func (o Options) withDefaults() Options {
@@ -105,13 +141,16 @@ func credential(c *gin.Context, o Options) (tok string, fromCookie bool) {
 
 // useErrorLogger installs o.ErrorLogger unless an outer layer already did.
 func useErrorLogger(c *gin.Context, o Options) {
+	if _, ok := c.Get(clientIPKey); !ok {
+		c.Set(clientIPKey, httpguard.ResolveClientIP(c.Request, o.TrustedProxies, o.TrustForwardedFor))
+	}
 	if _, ok := c.Get(errorLoggerKey); !ok {
 		c.Set(errorLoggerKey, o.ErrorLogger)
 	}
 }
 
 func meta(c *gin.Context) guard.RequestMeta {
-	return guard.RequestMeta{IP: c.ClientIP(), UserAgent: c.Request.UserAgent()}
+	return guard.RequestMeta{IP: ClientIP(c), UserAgent: c.Request.UserAgent()}
 }
 
 // Authenticate attaches the principal when a valid token is present; never rejects.
@@ -187,7 +226,7 @@ func RequireSession(g *guard.Guard, opts Options) gin.HandlerFunc {
 type KeyFunc func(c *gin.Context) string
 
 // ByIP buckets by client IP.
-func ByIP(c *gin.Context) string { return "ip:" + c.ClientIP() }
+func ByIP(c *gin.Context) string { return "ip:" + ClientIP(c) }
 
 // ByPrincipal buckets by API key, then user, falling back to IP.
 // Place it after an authenticating middleware.
@@ -283,7 +322,7 @@ func ParamResource(param string) ResourceFunc {
 // Environment exposes request context to ABAC conditions as env.*.
 func Environment(c *gin.Context) map[string]any {
 	return map[string]any{
-		"ip":     c.ClientIP(),
+		"ip":     ClientIP(c),
 		"method": c.Request.Method,
 		"path":   c.FullPath(),
 		"now":    time.Now().UTC().Format(time.RFC3339),

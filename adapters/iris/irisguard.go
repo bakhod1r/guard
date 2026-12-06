@@ -37,7 +37,15 @@ func withParams(o Options, ctx iris.Context) Options {
 		}
 		return ""
 	}
-	o.ClientIP = func(*http.Request) string { return ctx.RemoteAddr() }
+	if o.ClientIP == nil {
+		// The framework's own helper reads X-Forwarded-For from any caller;
+		// resolve through httpguard so TrustedProxies / TrustForwardedFor decide.
+		o.ClientIP = func(r *http.Request) string {
+			rr := *r
+			rr.RemoteAddr = ctx.Request().RemoteAddr
+			return httpguard.ResolveClientIP(&rr, o.TrustedProxies, o.TrustForwardedFor)
+		}
+	}
 	return o
 }
 

@@ -247,7 +247,7 @@ Trade-offs vs `AsyncAudit`: queued events survive process restarts and are share
 Full list with rationale: [docs/production.md](docs/production.md). Minimum before going live:
 
 - TLS; `InsecureCookie` false (default) in `ginguard` and `adminui`.
-- `gin.Engine.SetTrustedProxies` set to your load balancers — otherwise `X-Forwarded-For` bypasses per-IP login limits.
+- `TrustedProxies` set to your load balancers on `ginguard`, `adminui` and `httpguard` options — otherwise the TCP peer is the client and `X-Forwarded-For` is ignored (behind a proxy every user then shares one rate-limit bucket).
 - `adminui.Options.CSRFSecret` from a secret store, identical on all instances.
 - Cookie clients send `X-Guard-CSRF: 1` (or a trusted `Origin`) on unsafe requests; set `TrustedOrigins` for cross-origin SPAs.
 - One `super_admin` bootstrapped with `EnsureSuperAdmin`; `GUARD_SUPERADMIN_*` removed afterwards.

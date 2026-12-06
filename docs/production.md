@@ -9,13 +9,13 @@ environment and record the evidence (config file, dashboard, runbook link).
 - [ ] `CookieName` identical in `ginguard.Options` and `adminui.Options`; set `CookieDomain` only if sub-domains must share the session.
 
 ## 2. Client IP and proxies
-- [ ] **Configure Gin trusted proxies.** Guard uses `c.ClientIP()` for the login/register rate limit (`ginguard.ByIP`), sessions and audit. Gin trusts **all** proxies by default, so `X-Forwarded-For` is client-controlled and the per-IP login limit can be bypassed.
+- [ ] **List your proxies in `TrustedProxies`.** The client address keys the login/register rate limit (`ginguard.ByIP`, `adminui` login), the ABAC `ip` attribute and the audit log. Guard no longer asks Gin, Echo, Hertz or Beego for it (their defaults accept `X-Forwarded-For` from any caller): it uses the TCP peer, and honours `X-Forwarded-For` only from the proxies you list.
   ```go
-  r := gin.New()
-  _ = r.SetTrustedProxies([]string{"10.0.0.0/8"}) // your LB CIDRs only; nil = trust none
-  r.TrustedPlatform = gin.PlatformCloudflare       // or GCP App Engine, if applicable
+  proxies := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")} // your LB CIDRs only; empty = trust none
+  ginguard.Mount(r, g, ginguard.Options{TrustedProxies: proxies})
+  adminui.Mount(r, g, adminui.Options{TrustedProxies: proxies})
   ```
-  `examples/gin` reads `GUARD_TRUSTED_PROXIES` (comma-separated; unset = trust none).
+  The same field exists on `httpguard.Options` (and so on every adapter). `examples/gin` reads `GUARD_TRUSTED_PROXIES` (comma-separated; unset = trust none).
 - [ ] Set `ginguard.Options.TrustedOrigins` (YAML `http.trusted_origins`) when the SPA runs on another origin; list the API's own origin too, since a non-empty list replaces the same-host check.
 
 ## 3. CSRF secret (admin panel)

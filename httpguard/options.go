@@ -146,6 +146,19 @@ func patternPath(p string) string {
 	return p
 }
 
+// ResolveClientIP returns the client address of r the way Options.ClientIP
+// does by default: the TCP peer, or, behind proxies, the X-Forwarded-For hop
+// vouched for by TrustedProxies (or the left-most entry when trustForwarded is
+// set and proxies is empty). Frameworks' own helpers such as gin's ClientIP,
+// echo's RealIP or hertz's ClientIP read forwarded headers from any peer unless
+// configured, so integrations should resolve the address here instead.
+func ResolveClientIP(r *http.Request, proxies []netip.Prefix, trustForwarded bool) string {
+	if len(proxies) > 0 {
+		return clientIPVia(r, proxies)
+	}
+	return clientIP(r, trustForwarded)
+}
+
 func clientIP(r *http.Request, trustForwarded bool) string {
 	if trustForwarded {
 		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
