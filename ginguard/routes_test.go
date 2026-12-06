@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strconv"
 	"sync"
 	"testing"
@@ -353,5 +355,55 @@ func TestHostUserAccounts(t *testing.T) {
 	}
 	if code, _ := c.do("POST", "/auth/login", "", map[string]any{"email": "host@example.com", "password": "reset-password"}); code != http.StatusOK {
 		t.Fatalf("login with reset password: %d", code)
+	}
+}
+
+// A caller must not pick its own rate-limit bucket with X-Forwarded-For.
+func TestAuthRateLimitIgnoresSpoofedForwardedFor(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mr := miniredis.RunT(t)
+	g := guardtest.New(redis.NewClient(&redis.Options{Addr: mr.Addr()}), guard.Config{})
+	post := func(r *gin.Engine, xff string) int {
+		req := httptest.NewRequest("POST", "/auth/login", bytes.NewBufferString(`{"email":"n@example.com","password":"whatever1"}`))
+		req.RemoteAddr = "203.0.113.9:4000"
+		req.Header.Set("X-Forwarded-For", xff)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w.Code
+	}
+	t.Run("default ignores the header", func(t *testing.T) {
+		r := gin.New() // gin defaults trust every proxy
+		ginguard.Mount(r, g, ginguard.Options{AuthRateLimit: ratelimit.Rule{Limit: 2, Window: time.Minute}})
+		for i := 0; i < 2; i++ {
+			post(r, fmt.Sprintf("198.51.100.%d", i+1))
+		}
+		if code := post(r, "198.51.100.77"); code != http.StatusTooManyRequests {
+			t.Fatalf("rotated X-Forwarded-For escaped the limit: %d", code)
+		}
+	})
+	t.Run("trusted proxy is honoured", func(t *testing.T) {
+		r := gin.New()
+		ginguard.Mount(r, g, ginguard.Options{
+			AuthRateLimit:  ratelimit.Rule{Limit: 1, Window: time.Minute},
+			TrustedProxies: []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")},
+		})
+		post(r, "198.51.100.1")
+		if code := post(r, "198.51.100.1"); code != http.StatusTooManyRequests {
+			t.Fatalf("same client behind trusted proxy not limited: %d", code)
+		}
+		if code := post(r, "198.51.100.2"); code == http.StatusTooManyRequests {
+			t.Fatal("other client behind trusted proxy shares the bucket")
+		}
+	})
+}
+
+func TestClientIPWithoutMiddlewareIsPeer(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("GET", "/", nil)
+	c.Request.RemoteAddr = "203.0.113.9:1"
+	c.Request.Header.Set("X-Forwarded-For", "10.0.0.1")
+	if got := ginguard.ClientIP(c); got != "203.0.113.9" {
+		t.Fatalf("ClientIP = %q", got)
 	}
 }

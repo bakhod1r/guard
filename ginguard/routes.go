@@ -49,7 +49,7 @@ func Mount(r gin.IRouter, g *guard.Guard, opts Options) {
 	h := &handlers{g: g, o: o}
 	perm := func(code string) gin.HandlerFunc { return RequirePermission(g, o, code) }
 
-	common := []gin.HandlerFunc{ErrorLogging(o.ErrorLogger), SecurityHeaders(o), limitBody(o.MaxBodyBytes)}
+	common := []gin.HandlerFunc{ResolveClientIP(o), ErrorLogging(o.ErrorLogger), SecurityHeaders(o), limitBody(o.MaxBodyBytes)}
 	a := r.Group(o.AuthPath, common...)
 	var limited []gin.HandlerFunc
 	if o.AuthRateLimit.Limit > 0 {
@@ -290,7 +290,11 @@ func (h *handlers) changePassword(c *gin.Context) {
 	}
 	for _, s := range list {
 		if s.ID != p.Session.ID {
-			_ = h.g.Sessions.Revoke(ctx, s.ID)
+			// A session that survives a password change defeats the change.
+			if err := h.g.Sessions.Revoke(ctx, s.ID); err != nil {
+				fail(c, err)
+				return
+			}
 		}
 	}
 	c.Status(http.StatusNoContent)

@@ -182,3 +182,35 @@ func TestConditionHoldsEdgeCases(t *testing.T) {
 		}
 	}
 }
+
+// in/not_in are list membership, never substring search: a literal "V" must not
+// match attributes that merely appear inside it.
+func TestInIsExactMembership(t *testing.T) {
+	mk := func(attrs map[string]any, owner string) Request {
+		r := req("read")
+		r.Subject.Attributes = attrs
+		r.Resource.Attributes = map[string]any{"owner_id": owner, "tags": []any{"public"}}
+		return r
+	}
+	cases := []struct {
+		name string
+		c    Condition
+		r    Request
+		want bool
+	}{
+		{"id prefix of owner", cond("user.id", OpIn, "$resource.owner_id"), func() Request { r := mk(nil, "1234"); r.Subject.ID = "1"; return r }(), false},
+		{"id equal owner", cond("user.id", OpIn, "$resource.owner_id"), func() Request { r := mk(nil, "1234"); r.Subject.ID = "1234"; return r }(), true},
+		{"empty attr in literal", cond("user.email", OpIn, "admin@corp.com"), mk(map[string]any{"email": ""}, "o"), false},
+		{"short attr in literal", cond("user.email", OpIn, "admin@corp.com"), mk(map[string]any{"email": "n@corp.com"}, "o"), false},
+		{"exact literal", cond("user.email", OpIn, "admin@corp.com"), mk(map[string]any{"email": "admin@corp.com"}, "o"), true},
+		{"not_in prefix is outside", cond("user.country", OpNotIn, "US"), mk(map[string]any{"country": "U"}, "o"), true},
+		{"not_in empty is outside", cond("user.country", OpNotIn, "US"), mk(map[string]any{"country": ""}, "o"), true},
+		{"not_in exact is inside", cond("user.country", OpNotIn, "US"), mk(map[string]any{"country": "US"}, "o"), false},
+		{"list reference member", cond("user.department", OpIn, "$resource.tags"), mk(map[string]any{"department": "public"}, "o"), true},
+	}
+	for _, tc := range cases {
+		if got := tc.c.holds(tc.r); got != tc.want {
+			t.Errorf("%s: holds = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

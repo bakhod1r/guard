@@ -143,9 +143,12 @@ entries a client added itself are skipped. `Options.TrustForwardedFor = true`
 (left-most entry) is safe only behind a proxy that overwrites the header; behind
 one that appends (nginx `$proxy_add_x_forwarded_for`, AWS ALB) a client can
 rotate the left-most entry and escape the auth rate limit. You can also supply
-`Options.ClientIP`. With `ginguard` and `adminui`, call
-`engine.SetTrustedProxies` — Gin trusts every proxy by default. The Echo, Fiber, Iris, Hertz and Beego adapters use the
-framework's own resolver instead.
+`Options.ClientIP`. `ginguard` and `adminui` take the same
+`TrustedProxies` / `TrustForwardedFor` fields and no longer consult Gin's own
+`ClientIP`, which trusts every proxy by default. The Echo, Fiber, Iris, Hertz and
+Beego adapters resolve the address through `httpguard` from the framework's peer
+address, so `Options.TrustedProxies` applies there too; the frameworks' own
+helpers (`RealIP`, `ClientIP`, `IP`) are not used.
 
 ## Working on the adapters
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strconv"
 	"sync"
 	"testing"
@@ -180,4 +181,32 @@ func TestRoutesTable(t *testing.T) {
 		t.Fatalf("route table missing the invoice route: %v", echoguard.Routes(c.e))
 	}
 	var _ []httpguard.Route = echoguard.Routes(c.e)
+}
+
+// echo's RealIP trusts X-Forwarded-For from any caller; the adapter must not.
+func TestClientIPIgnoresSpoofedForwardedFor(t *testing.T) {
+	probe := func(opts echoguard.Options) string {
+		e := echo.New()
+		var got string
+		e.GET("/ip", func(c *echo.Context) error { return c.NoContent(204) }, echoguard.Wrap(opts, func(o httpguard.Options) httpguard.Middleware {
+			return func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					got = o.ClientIP(r)
+					next.ServeHTTP(w, r)
+				})
+			}
+		}))
+		req := httptest.NewRequest("GET", "/ip", nil)
+		req.RemoteAddr = "203.0.113.9:4000"
+		req.Header.Set("X-Forwarded-For", "10.0.0.1")
+		e.ServeHTTP(httptest.NewRecorder(), req)
+		return got
+	}
+	if got := probe(echoguard.Options{}); got != "203.0.113.9" {
+		t.Fatalf("default trusted X-Forwarded-For: %q", got)
+	}
+	trusted := echoguard.Options{TrustedProxies: []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")}}
+	if got := probe(trusted); got != "10.0.0.1" {
+		t.Fatalf("trusted proxy ignored: %q", got)
+	}
 }

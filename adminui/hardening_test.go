@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
@@ -290,4 +291,34 @@ func TestLoginRevokeFailureIsLoggedNotShown(t *testing.T) {
 	if w.Code != http.StatusSeeOther || len(logged) != 1 || !errors.Is(logged[0], deleteErr) || strings.Contains(w.Header().Get("Location"), "redis") {
 		t.Fatalf("%d %s logged=%v", w.Code, w.Header().Get("Location"), logged)
 	}
+}
+
+func TestLoginRateLimitIgnoresSpoofedForwardedFor(t *testing.T) {
+	attempt := func(p *panel, xff string) int {
+		req := formReq("/guard-admin/login", url.Values{"email": {"nobody@example.com"}, "password": {strongPassword}})
+		req.RemoteAddr = "203.0.113.9:4000"
+		req.Header.Set("X-Forwarded-For", xff)
+		return serve(p.r, req).Code
+	}
+	t.Run("default ignores the header", func(t *testing.T) {
+		p := newPanelWith(t, adminui.Options{LoginRateLimit: ratelimit.Rule{Limit: 2, Window: time.Minute}})
+		attempt(p, "198.51.100.1")
+		attempt(p, "198.51.100.2")
+		if code := attempt(p, "198.51.100.3"); code != http.StatusTooManyRequests {
+			t.Fatalf("rotated X-Forwarded-For escaped the limit: %d", code)
+		}
+	})
+	t.Run("trusted proxy is honoured", func(t *testing.T) {
+		p := newPanelWith(t, adminui.Options{
+			LoginRateLimit: ratelimit.Rule{Limit: 1, Window: time.Minute},
+			TrustedProxies: []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")},
+		})
+		attempt(p, "198.51.100.1")
+		if code := attempt(p, "198.51.100.1"); code != http.StatusTooManyRequests {
+			t.Fatalf("same client not limited: %d", code)
+		}
+		if code := attempt(p, "198.51.100.2"); code == http.StatusTooManyRequests {
+			t.Fatal("other client shares the bucket")
+		}
+	})
 }

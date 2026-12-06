@@ -92,7 +92,7 @@ func (a *app) limitLogin(c *gin.Context) {
 		c.Next()
 		return
 	}
-	res, err := a.g.Limiter.Allow(c.Request.Context(), "adminui-login:ip:"+c.ClientIP(), rule)
+	res, err := a.g.Limiter.Allow(c.Request.Context(), "adminui-login:ip:"+a.clientIP(c), rule)
 	if err != nil {
 		a.logError(c, err)
 		c.Next()

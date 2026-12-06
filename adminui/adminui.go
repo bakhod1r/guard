@@ -24,6 +24,7 @@ import (
 	"html/template"
 	"io/fs"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"path"
 	"strings"
@@ -34,6 +35,7 @@ import (
 	"github.com/bakhod1r/guard"
 	accessdomain "github.com/bakhod1r/guard/access/domain"
 	apikeydomain "github.com/bakhod1r/guard/apikey/domain"
+	"github.com/bakhod1r/guard/httpguard"
 	identitydomain "github.com/bakhod1r/guard/identity/domain"
 	"github.com/bakhod1r/guard/ratelimit"
 	sessiondomain "github.com/bakhod1r/guard/session/domain"
@@ -63,6 +65,22 @@ type Options struct {
 	// ErrorLogger receives internal errors and rate-limiter failures; pages only
 	// ever show "internal error". Default: DefaultErrorLogger (slog).
 	ErrorLogger func(c *gin.Context, err error)
+	// TrustedProxies lists the proxies allowed to set X-Forwarded-For; the
+	// client is the last hop that is not one of them. Empty: the TCP peer is
+	// the client and X-Forwarded-For is ignored. The client address keys the
+	// login rate limit, the ABAC "ip" attribute and the audit log, so never
+	// take it from a header any caller can forge.
+	TrustedProxies []netip.Prefix
+	// TrustForwardedFor makes the left-most X-Forwarded-For entry the client
+	// when TrustedProxies is empty. Only behind a proxy that overwrites the
+	// header; otherwise clients choose their own address.
+	TrustForwardedFor bool
+}
+
+// clientIP resolves the caller's address from the request, never through gin's
+// ClientIP, which trusts every proxy on an engine left at its defaults.
+func (a *app) clientIP(c *gin.Context) string {
+	return httpguard.ResolveClientIP(c.Request, a.o.TrustedProxies, a.o.TrustForwardedFor)
 }
 
 type app struct {
@@ -323,7 +341,7 @@ func (a *app) canOn(c *gin.Context, code string, res guard.Resource) bool {
 	}
 	res.Type = perm.Resource
 	d, err := a.g.Authorize(c.Request.Context(), p, perm.Action, res, map[string]any{
-		"ip": c.ClientIP(), "now": time.Now().UTC().Format(time.RFC3339),
+		"ip": a.clientIP(c), "now": time.Now().UTC().Format(time.RFC3339),
 	})
 	return err == nil && d.Allowed
 }
@@ -358,7 +376,7 @@ func safeNext(base, next string) string {
 func (a *app) login(c *gin.Context) {
 	next := safeNext(a.o.Path, c.PostForm("next"))
 	res, err := a.g.Login(c.Request.Context(), c.PostForm("email"), c.PostForm("password"),
-		guard.MetaFromRequest(c.Request, c.ClientIP()))
+		guard.MetaFromRequest(c.Request, a.clientIP(c)))
 	if err != nil {
 		// Lockout and ban are not revealed: they would enumerate accounts
 		// and confirm passwords. The audit log records the real cause.
@@ -378,7 +396,7 @@ func (a *app) login(c *gin.Context) {
 
 func (a *app) logout(c *gin.Context) {
 	p := ginPrincipal(c)
-	_ = a.g.Logout(c.Request.Context(), p, guard.MetaFromRequest(c.Request, c.ClientIP()))
+	_ = a.g.Logout(c.Request.Context(), p, guard.MetaFromRequest(c.Request, a.clientIP(c)))
 	c.SetSameSite(http.SameSiteStrictMode)
 	c.SetCookie(a.o.CookieName, "", -1, "/", "", !a.o.InsecureCookie, true)
 	c.Redirect(http.StatusSeeOther, a.o.Path+"/login")
@@ -387,7 +405,7 @@ func (a *app) logout(c *gin.Context) {
 func (a *app) actor(c *gin.Context) string { return string(ginPrincipal(c).User.ID) }
 
 func (a *app) meta(c *gin.Context) guard.RequestMeta {
-	return guard.MetaFromRequest(c.Request, c.ClientIP())
+	return guard.MetaFromRequest(c.Request, a.clientIP(c))
 }
 
 func (a *app) audit(c *gin.Context, action, target string, md map[string]any) {

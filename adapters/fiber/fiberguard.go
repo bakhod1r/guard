@@ -41,7 +41,15 @@ func withParams(o Options, c *fiber.Ctx) Options {
 		}
 		return ""
 	}
-	o.ClientIP = func(*http.Request) string { return c.IP() }
+	if o.ClientIP == nil {
+		// The framework's own helper reads X-Forwarded-For from any caller;
+		// resolve through httpguard so TrustedProxies / TrustForwardedFor decide.
+		o.ClientIP = func(r *http.Request) string {
+			rr := *r
+			rr.RemoteAddr = c.Context().RemoteAddr().String()
+			return httpguard.ResolveClientIP(&rr, o.TrustedProxies, o.TrustForwardedFor)
+		}
+	}
 	return o
 }
 

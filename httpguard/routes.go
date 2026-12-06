@@ -365,7 +365,11 @@ func (h *handlers) changePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, s := range list {
 		if s.ID != p.Session.ID {
-			_ = h.g.Sessions.Revoke(ctx, s.ID)
+			// A session that survives a password change defeats the change.
+			if err := h.g.Sessions.Revoke(ctx, s.ID); err != nil {
+				fail(w, r, err)
+				return
+			}
 		}
 	}
 	w.WriteHeader(http.StatusNoContent)

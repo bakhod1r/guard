@@ -30,7 +30,15 @@ func PrincipalFrom(c *echo.Context) *guard.Principal {
 func withParams(o Options, c *echo.Context) Options {
 	o.PathValue = func(_ *http.Request, name string) string { return c.Param(name) }
 	o.RoutePattern = func(*http.Request) string { return c.Path() }
-	o.ClientIP = func(*http.Request) string { return c.RealIP() }
+	if o.ClientIP == nil {
+		// The framework's own helper reads X-Forwarded-For from any caller;
+		// resolve through httpguard so TrustedProxies / TrustForwardedFor decide.
+		o.ClientIP = func(r *http.Request) string {
+			rr := *r
+			rr.RemoteAddr = c.Request().RemoteAddr
+			return httpguard.ResolveClientIP(&rr, o.TrustedProxies, o.TrustForwardedFor)
+		}
+	}
 	return o
 }
 

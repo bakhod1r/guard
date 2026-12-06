@@ -813,3 +813,15 @@ func TestRateLimitFailsOpen(t *testing.T) {
 		}
 	})
 }
+
+// A session that cannot be signed out must fail the password change instead of
+// reporting success while a stolen session stays alive.
+func TestChangePasswordSessionRevokeFailureIsInternal(t *testing.T) {
+	e := newEnv(t, envConfig{})
+	e.login("admin@example.com", "admin-password") // a second session to revoke
+	e.f.set("Sessions.Delete", "*", errBoom)
+	r := e.do("PUT", "/auth/password", e.admin, map[string]any{"old_password": "admin-password", "new_password": "admin-password2"})
+	if r.code != 500 || r.errCode() != "internal" {
+		t.Fatalf("%d %v", r.code, r.body)
+	}
+}

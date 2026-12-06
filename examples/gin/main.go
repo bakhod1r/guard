@@ -12,6 +12,7 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -101,13 +102,24 @@ func main() {
 	r := gin.Default()
 	// Trust X-Forwarded-For only from listed proxies (comma-separated CIDRs/IPs).
 	// Default: trust none, so clients cannot spoof their IP past per-IP rate limits.
-	var proxies []string
+	// Guard resolves the client itself from these prefixes (never via Gin's
+	// ClientIP), so the same list goes to ginguard and adminui.
+	var proxies []netip.Prefix
 	if v := os.Getenv("GUARD_TRUSTED_PROXIES"); v != "" {
-		proxies = strings.Split(v, ",")
+		for _, p := range strings.Split(v, ",") {
+			p = strings.TrimSpace(p)
+			prefix, err := netip.ParsePrefix(p)
+			if err != nil {
+				addr, aerr := netip.ParseAddr(p)
+				if aerr != nil {
+					log.Fatalf("GUARD_TRUSTED_PROXIES: %q: %v", p, err)
+				}
+				prefix = netip.PrefixFrom(addr, addr.BitLen())
+			}
+			proxies = append(proxies, prefix)
+		}
 	}
-	if err := r.SetTrustedProxies(proxies); err != nil {
-		log.Fatalf("GUARD_TRUSTED_PROXIES: %v", err)
-	}
+	opts.TrustedProxies = proxies
 	api := r.Group("/api")
 	ginguard.Mount(api, g, opts)
 
@@ -122,7 +134,7 @@ func main() {
 	})
 
 	// Admin panel: users, roles, permissions, ABAC policies, sessions, API keys, audit.
-	adminui.Mount(r, g, adminui.Options{Path: "/guard-admin", InsecureCookie: opts.InsecureCookie})
+	adminui.Mount(r, g, adminui.Options{Path: "/guard-admin", InsecureCookie: opts.InsecureCookie, TrustedProxies: proxies})
 
 	// After every route is registered: sync one permission per route. admin and
 	// super_admin get all, role "user" gets read on newly discovered routes, and
