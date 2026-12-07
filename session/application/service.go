@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"sync"
 	"time"
 
 	"github.com/bakhod1r/guard/session/domain"
@@ -15,6 +16,46 @@ type Service struct {
 	policy  domain.Policy
 	now     func() time.Time
 	revoker Revoker
+
+	// revokeMu orders rotations against RevokeAll: a rotation holds the read
+	// side from claiming the old session until the new one is saved, RevokeAll
+	// holds the write side while it deletes. A rotation therefore either
+	// finishes before the delete (and its new session is deleted too) or starts
+	// after it (and finds nothing to claim), never saves "in between".
+	revokeMu sync.RWMutex
+	// rotMu guards rotating: per-session-ID locks so two rotations of one
+	// token cannot both succeed on stores without Taker.
+	rotMu    sync.Mutex
+	rotating map[domain.ID]*rotLock
+}
+
+type rotLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+// lockRotation serializes rotations of id and returns the unlock func.
+func (s *Service) lockRotation(id domain.ID) func() {
+	s.rotMu.Lock()
+	if s.rotating == nil {
+		s.rotating = map[domain.ID]*rotLock{}
+	}
+	l := s.rotating[id]
+	if l == nil {
+		l = &rotLock{}
+		s.rotating[id] = l
+	}
+	l.refs++
+	s.rotMu.Unlock()
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		s.rotMu.Lock()
+		if l.refs--; l.refs == 0 {
+			delete(s.rotating, id)
+		}
+		s.rotMu.Unlock()
+	}
 }
 
 // Revoker hears about sign-outs so credentials derived from a session (access
@@ -121,13 +162,19 @@ func (s *Service) Resolve(ctx context.Context, tok domain.Token) (*domain.Sessio
 // Rotate replaces a session's token (e.g. after login or privilege change)
 // keeping CreatedAt, ExpiresAt and metadata. The new session is saved before
 // the old one is deleted; if deleting the old one fails the new one is removed.
+// Concurrent rotations of one token yield one winner, and a rotation never
+// outlives a RevokeAll of the same Service (both hold within one process;
+// across processes the store's Taker is what makes the claim atomic).
 func (s *Service) Rotate(ctx context.Context, tok domain.Token) (*domain.Session, domain.Token, error) {
 	if tok == "" {
 		return nil, "", domain.ErrSessionNotFound
 	}
+	s.revokeMu.RLock()
+	defer s.revokeMu.RUnlock()
 	if taker, ok := s.repo.(domain.Taker); ok {
 		return s.rotateTaken(ctx, taker, tok)
 	}
+	defer s.lockRotation(tok.ID())()
 	old, err := s.repo.Get(ctx, tok.ID())
 	if err != nil {
 		return nil, "", err
@@ -197,6 +244,8 @@ func (s *Service) Revoke(ctx context.Context, id domain.ID) error {
 // token issued to the user so far. The access tokens go first: a failure then
 // leaves the sessions in place for a retry instead of live tokens behind.
 func (s *Service) RevokeAll(ctx context.Context, userID string) error {
+	s.revokeMu.Lock()
+	defer s.revokeMu.Unlock()
 	if s.revoker != nil {
 		if err := s.revoker.RevokeUser(ctx, userID, s.now().UTC()); err != nil {
 			return err

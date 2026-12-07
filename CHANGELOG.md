@@ -4,6 +4,12 @@ All notable changes are documented here. Format: [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [v0.6.3] - 2026-12-07
+
+### Security
+- `session`: `Rotate` no longer races `RevokeAll`. A rotation that claimed the old session could save its replacement after `RevokeAll` had deleted the user's sessions, leaving a live session behind. Rotation and `RevokeAll` are now ordered within a `Service`.
+- `session`: two concurrent `Rotate` calls on one token with a store that lacks `Taker` no longer both succeed (which left two live sessions); the second gets `ErrSessionNotFound`. Across processes, atomicity still comes from the store's `Taker`.
+
 ## [adapters v0.2.2, echo v0.3.0] - 2026-12-06
 
 `adapters/beego`, `fiber`, `hertz`, `iris`, `nethttp` at v0.2.2; `adapters/echo` at v0.3.0 because of the Echo v5 move listed under v0.6.1. All require guard v0.6.2.
