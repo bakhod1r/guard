@@ -112,7 +112,7 @@ func main() {
 			if err != nil {
 				addr, aerr := netip.ParseAddr(p)
 				if aerr != nil {
-					log.Fatalf("GUARD_TRUSTED_PROXIES: %q: %v", p, err)
+					log.Fatalf("GUARD_TRUSTED_PROXIES: invalid entry: %v", err)
 				}
 				prefix = netip.PrefixFrom(addr, addr.BitLen())
 			}
